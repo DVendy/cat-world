@@ -5,7 +5,7 @@ import { createAvatar, createWorld, disposeCatModel, loadCatModel, CatAvatar, ty
 import { closePoseTracker, createPoseTracker, detectPeople } from './vision'
 import type { PersonPoint } from './vision'
 
-const MAX_LIMIT = 6
+const MAX_LIMIT = 20
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -18,7 +18,7 @@ export default function App() {
   const trackerReadyRef = useRef(false)
   const lastDetectRef = useRef(0)
 
-  const [maxCats, setMaxCats] = useState(3)
+  const [maxCats, setMaxCats] = useState(10)
   const [detected, setDetected] = useState(0)
   const [cameraOn, setCameraOn] = useState(false)
   const [loading, setLoading] = useState(false)
