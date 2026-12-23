@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { Camera, CameraOff, Cat, Maximize, Minus, Plus, RotateCcw, Sparkles, Users } from 'lucide-react'
-import { createAvatar, createWorld, CatAvatar } from './catWorld'
+import { createAvatar, createWorld, disposeCatModel, loadCatModel, CatAvatar, type CatModel } from './catWorld'
 import { closePoseTracker, createPoseTracker, detectPeople } from './vision'
 import type { PersonPoint } from './vision'
 
@@ -54,13 +54,33 @@ export default function App() {
     renderer.toneMappingExposure = 1.15
     rendererRef.current = renderer
 
-    const avatars = Array.from({ length: MAX_LIMIT }, (_, i) => {
-      const avatar = createAvatar(i)
-      avatar.group.visible = false
-      scene.add(avatar.group)
-      return avatar
+    let disposed = false
+    let catModel: CatModel | null = null
+    let avatars: CatAvatar[] = []
+
+    // Load the rigged GLB once, then create independent skinned clones for each
+    // tracked visitor. The model is served locally from /public/models.
+    void loadCatModel().then(template => {
+      if (disposed) {
+        disposeCatModel(template)
+        return
+      }
+      catModel = template
+      avatars = Array.from({ length: MAX_LIMIT }, (_, i) => {
+        const avatar = createAvatar(i, template)
+        avatar.group.visible = false
+        scene.add(avatar.group)
+        return avatar
+      })
+      avatarsRef.current = avatars
+      setMessage('Cat model ready. Step into the frame!')
+    }).catch(reason => {
+      if (disposed) return
+      const detail = reason instanceof Error ? reason.message : String(reason)
+      console.error('Unable to load Vuena cat model:', reason)
+      setError(detail)
+      setMessage('Could not load the cat model. Check the model download and refresh.')
     })
-    avatarsRef.current = avatars
 
     const clock = new THREE.Clock()
     let elapsed = 0
@@ -87,15 +107,12 @@ export default function App() {
       cancelAnimationFrame(renderRafRef.current)
       cancelAnimationFrame(detectRafRef.current)
       window.removeEventListener('resize', onResize)
+      disposed = true
       renderer.dispose()
       rendererRef.current = null
-      avatars.forEach(a => a.group.traverse(obj => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose()
-          const materials = Array.isArray(obj.material) ? obj.material : [obj.material]
-          materials.forEach(m => m.dispose())
-        }
-      }))
+      avatars.forEach(avatar => scene.remove(avatar.group))
+      avatarsRef.current = []
+      if (catModel) disposeCatModel(catModel)
     }
   }, [resize])
 
