@@ -1,327 +1,356 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import * as THREE from 'three'
-import { Camera, CameraOff, Cat, Maximize, Minus, Plus, RotateCcw, Sparkles, Users } from 'lucide-react'
-import { createAvatar, createWorld, disposeCatModel, loadCatModel, CatAvatar, type CatModel } from './catWorld'
-import { closePoseTracker, createPoseTracker, detectPeople } from './vision'
-import type { PersonPoint } from './vision'
+import {
+  Camera,
+  CameraOff,
+  Cat,
+  Maximize,
+  Minus,
+  Plus,
+  RotateCcw,
+  Sparkles,
+  Users,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import * as THREE from "three";
+import { createBallSystem } from "./ballPhysics";
+import {
+  CatAvatar,
+  createAvatar,
+  createWorld,
+  disposeCatModel,
+  loadCatModel,
+  type CatModel,
+} from "./catWorld";
+import type { PersonPoint } from "./vision";
+import { closePoseTracker, createPoseTracker, detectPeople } from "./vision";
 
-const MAX_LIMIT = 20
+const MAX_LIMIT = 20;
 
 export default function App() {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const videoRef = useRef<HTMLVideoElement>(null)
-  const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
-  const avatarsRef = useRef<CatAvatar[]>([])
-  const renderRafRef = useRef<number>(0)
-  const detectRafRef = useRef<number>(0)
-  const streamRef = useRef<MediaStream | null>(null)
-  const trackerReadyRef = useRef(false)
-  const lastDetectRef = useRef(0)
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const avatarsRef = useRef<CatAvatar[]>([]);
+  const renderRafRef = useRef<number>(0);
+  const detectRafRef = useRef<number>(0);
+  const streamRef = useRef<MediaStream | null>(null);
+  const trackerReadyRef = useRef(false);
+  const lastDetectRef = useRef(0);
 
-  const [maxCats, setMaxCats] = useState(10)
-  const [detected, setDetected] = useState(0)
-  const [cameraOn, setCameraOn] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [message, setMessage] = useState('Start the camera to bring your cats to life.')
-  const [error, setError] = useState('')
-  const [fullscreen, setFullscreen] = useState(false)
-  const [demoMode, setDemoMode] = useState(false)
+  const [maxCats, setMaxCats] = useState(10);
+  const [detected, setDetected] = useState(0);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState(
+    "Start the camera to bring your cats to life.",
+  );
+  const [error, setError] = useState("");
+  const [fullscreen, setFullscreen] = useState(false);
+  const [demoMode, setDemoMode] = useState(false);
 
-  const peopleRef = useRef<PersonPoint[]>([])
-  const demoStartRef = useRef(0)
+  const peopleRef = useRef<PersonPoint[]>([]);
+  const demoStartRef = useRef(0);
 
   const resize = useCallback(() => {
-    const canvas = canvasRef.current
-    const renderer = rendererRef.current
+    const canvas = canvasRef.current;
+    const renderer = rendererRef.current;
 
-    if (!canvas || !renderer) return
+    if (!canvas || !renderer) return;
 
-    const width = canvas.clientWidth
-    const height = canvas.clientHeight
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
 
-    renderer.setSize(width, height, false)
-  }, [])
+    renderer.setSize(width, height, false);
+  }, []);
 
   useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
+    const canvas = canvasRef.current;
+    if (!canvas) return;
 
-    const scene = new THREE.Scene()
-    createWorld(scene)
+    const scene = new THREE.Scene();
+    createWorld(scene);
 
-    const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 100)
-    camera.position.set(0, 5.1, 11.7)
-    camera.lookAt(0, 1.15, -3.5)
+    const ballSystem = createBallSystem(scene);
+
+    const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 100);
+    camera.position.set(0, 5.1, 11.7);
+    camera.lookAt(0, 1.15, -3.5);
 
     const renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
       alpha: false,
-      powerPreference: 'high-performance',
-    })
+      powerPreference: "high-performance",
+    });
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75))
-    renderer.shadowMap.enabled = true
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap
-    renderer.outputColorSpace = THREE.SRGBColorSpace
-    renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = 1.15
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
 
-    rendererRef.current = renderer
+    rendererRef.current = renderer;
 
-    let disposed = false
-    let catModel: CatModel | null = null
-    let avatars: CatAvatar[] = []
+    let disposed = false;
+    let catModel: CatModel | null = null;
+    let avatars: CatAvatar[] = [];
 
     // Load the rigged GLB once, then create independent skinned clones for each
     // tracked visitor. The model is served locally from /public/models.
-    void loadCatModel().then(template => {
-      if (disposed) {
-        disposeCatModel(template)
-        return
-      }
+    void loadCatModel()
+      .then((template) => {
+        if (disposed) {
+          disposeCatModel(template);
+          return;
+        }
 
-      catModel = template
+        catModel = template;
 
-      avatars = Array.from({ length: MAX_LIMIT }, (_, i) => {
-        const avatar = createAvatar(i, template)
-        avatar.group.visible = false
-        scene.add(avatar.group)
-        return avatar
+        avatars = Array.from({ length: MAX_LIMIT }, (_, i) => {
+          const avatar = createAvatar(i, template);
+          avatar.group.visible = false;
+          scene.add(avatar.group);
+          return avatar;
+        });
+
+        avatarsRef.current = avatars;
+        setMessage("Cat model ready. Step into the frame!");
       })
+      .catch((reason) => {
+        if (disposed) return;
 
-      avatarsRef.current = avatars
-      setMessage('Cat model ready. Step into the frame!')
-    }).catch(reason => {
-      if (disposed) return
+        const detail =
+          reason instanceof Error ? reason.message : String(reason);
 
-      const detail = reason instanceof Error ? reason.message : String(reason)
+        console.error("Unable to load Vuena cat model:", reason);
+        setError(detail);
+        setMessage(
+          "Could not load the cat model. Check the model download and refresh.",
+        );
+      });
 
-      console.error('Unable to load Vuena cat model:', reason)
-      setError(detail)
-      setMessage('Could not load the cat model. Check the model download and refresh.')
-    })
-
-    const clock = new THREE.Clock()
-    let elapsed = 0
+    const clock = new THREE.Clock();
+    let elapsed = 0;
 
     const render = () => {
-      renderRafRef.current = requestAnimationFrame(render)
+      renderRafRef.current = requestAnimationFrame(render);
 
-      const delta = Math.min(clock.getDelta(), 0.05)
-      elapsed += delta
+      const delta = Math.min(clock.getDelta(), 0.05);
+      elapsed += delta;
 
-      avatars.forEach(avatar => avatar.update(delta, elapsed))
-      renderer.render(scene, camera)
-    }
+      avatars.forEach((avatar) => avatar.update(delta, elapsed));
 
-    render()
+      // Update ball physics and cat collisions.
+      ballSystem.update(delta, avatars);
+
+      renderer.render(scene, camera);
+    };
+
+    render();
 
     const onResize = () => {
-      const w = canvas.clientWidth
-      const h = canvas.clientHeight
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
 
-      camera.aspect = w / Math.max(h, 1)
-      camera.updateProjectionMatrix()
+      camera.aspect = w / Math.max(h, 1);
+      camera.updateProjectionMatrix();
 
-      resize()
-    }
+      resize();
+    };
 
-    window.addEventListener('resize', onResize)
-    onResize()
+    window.addEventListener("resize", onResize);
+    onResize();
 
     return () => {
-      cancelAnimationFrame(renderRafRef.current)
-      cancelAnimationFrame(detectRafRef.current)
+      cancelAnimationFrame(renderRafRef.current);
+      cancelAnimationFrame(detectRafRef.current);
 
-      window.removeEventListener('resize', onResize)
+      window.removeEventListener("resize", onResize);
 
-      disposed = true
-      renderer.dispose()
-      rendererRef.current = null
+      disposed = true;
+      ballSystem.dispose();
+      renderer.dispose();
+      rendererRef.current = null;
 
-      avatars.forEach(avatar => scene.remove(avatar.group))
-      avatarsRef.current = []
+      avatars.forEach((avatar) => scene.remove(avatar.group));
+      avatarsRef.current = [];
 
-      if (catModel) disposeCatModel(catModel)
-    }
-  }, [resize])
+      if (catModel) disposeCatModel(catModel);
+    };
+  }, [resize]);
 
-  const applyPeople = useCallback((people: PersonPoint[]) => {
-    const active = people.slice(0, maxCats).sort((a, b) => a.x - b.x)
+  const applyPeople = useCallback(
+    (people: PersonPoint[]) => {
+      const active = people.slice(0, maxCats).sort((a, b) => a.x - b.x);
 
-    peopleRef.current = active
-    setDetected(active.length)
+      peopleRef.current = active;
+      setDetected(active.length);
 
-    avatarsRef.current.forEach((avatar, i) => {
-      if (i >= active.length) {
-        avatar.group.visible = false
-        return
-      }
+      avatarsRef.current.forEach((avatar, i) => {
+        if (i >= active.length) {
+          avatar.group.visible = false;
+          return;
+        }
 
-      const person = active[i]
-      avatar.group.visible = true
+        const person = active[i];
+        avatar.group.visible = true;
 
-      // Camera x is mirrored to match a kiosk selfie experience.
-      const x = THREE.MathUtils.clamp(
-        (person.x - 0.5) * 10.5,
-        -5.1,
-        5.1,
-      )
+        // Camera x is mirrored to match a kiosk selfie experience.
+        const x = THREE.MathUtils.clamp((person.x - 0.5) * 10.5, -5.1, 5.1);
 
-      // Map estimated relative depth to the world's Z-axis.
-      // Smaller person = farther away.
-      // Larger person = closer to the camera.
-      const z = THREE.MathUtils.lerp(-8.5, 2.3, person.depth)
+        // Map estimated relative depth to the world's Z-axis.
+        // Smaller person = farther away.
+        // Larger person = closer to the camera.
+        const z = THREE.MathUtils.lerp(-8.5, 2.3, person.depth);
 
-      avatar.setTarget(x, z)
-    })
-  }, [maxCats])
+        avatar.setTarget(x, z);
+      });
+    },
+    [maxCats],
+  );
 
   useEffect(() => {
-    if (!cameraOn || !trackerReadyRef.current) return
+    if (!cameraOn || !trackerReadyRef.current) return;
 
-    let alive = true
+    let alive = true;
 
     const loop = (now: number) => {
-      if (!alive) return
+      if (!alive) return;
 
       if (now - lastDetectRef.current > 90 && videoRef.current) {
-        lastDetectRef.current = now
+        lastDetectRef.current = now;
 
         try {
-          applyPeople(detectPeople(videoRef.current, now))
+          applyPeople(detectPeople(videoRef.current, now));
         } catch (e) {
-          console.warn('Pose detection frame skipped', e)
+          console.warn("Pose detection frame skipped", e);
         }
       }
 
-      detectRafRef.current = requestAnimationFrame(loop)
-    }
+      detectRafRef.current = requestAnimationFrame(loop);
+    };
 
-    detectRafRef.current = requestAnimationFrame(loop)
+    detectRafRef.current = requestAnimationFrame(loop);
 
     return () => {
-      alive = false
-      cancelAnimationFrame(detectRafRef.current)
-    }
-  }, [cameraOn, applyPeople])
+      alive = false;
+      cancelAnimationFrame(detectRafRef.current);
+    };
+  }, [cameraOn, applyPeople]);
 
   // Demo mode: simulate people at different positions and depths.
   useEffect(() => {
-    if (!demoMode) return
+    if (!demoMode) return;
 
-    let id = 0
+    let id = 0;
 
     const tick = (now: number) => {
-      const t = (now - demoStartRef.current) / 1000
+      const t = (now - demoStartRef.current) / 1000;
 
-      const people = Array.from(
-        { length: Math.min(maxCats, 3) },
-        (_, i) => ({
-          x: 0.5 + Math.sin(t * 0.55 + i * 2.1) * (0.2 + i * 0.035),
-          y: 0.48 + Math.cos(t * 0.7 + i) * 0.1,
-          depth: [0.18, 0.55, 0.9][i],
-          confidence: 1,
-        }),
-      )
+      const people = Array.from({ length: Math.min(maxCats, 3) }, (_, i) => ({
+        x: 0.5 + Math.sin(t * 0.55 + i * 2.1) * (0.2 + i * 0.035),
+        y: 0.48 + Math.cos(t * 0.7 + i) * 0.1,
+        depth: [0.18, 0.55, 0.9][i],
+        confidence: 1,
+      }));
 
-      applyPeople(people)
-      id = requestAnimationFrame(tick)
-    }
+      applyPeople(people);
+      id = requestAnimationFrame(tick);
+    };
 
-    demoStartRef.current = performance.now()
-    id = requestAnimationFrame(tick)
+    demoStartRef.current = performance.now();
+    id = requestAnimationFrame(tick);
 
-    return () => cancelAnimationFrame(id)
-  }, [demoMode, maxCats, applyPeople])
+    return () => cancelAnimationFrame(id);
+  }, [demoMode, maxCats, applyPeople]);
 
   const stopCamera = useCallback(() => {
-    streamRef.current?.getTracks().forEach(track => track.stop())
-    streamRef.current = null
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
 
-    if (videoRef.current) videoRef.current.srcObject = null
+    if (videoRef.current) videoRef.current.srcObject = null;
 
-    trackerReadyRef.current = false
-    closePoseTracker()
+    trackerReadyRef.current = false;
+    closePoseTracker();
 
-    setCameraOn(false)
-    setDetected(0)
-    setMessage('Camera stopped. Demo mode is available for testing.')
+    setCameraOn(false);
+    setDetected(0);
+    setMessage("Camera stopped. Demo mode is available for testing.");
 
-    avatarsRef.current.forEach(a => {
-      a.group.visible = false
-    })
-  }, [])
+    avatarsRef.current.forEach((a) => {
+      a.group.visible = false;
+    });
+  }, []);
 
   const startCamera = async () => {
-    setError('')
-    setLoading(true)
-    setMessage('Requesting camera access…')
+    setError("");
+    setLoading(true);
+    setMessage("Requesting camera access…");
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
-          facingMode: 'user',
+          facingMode: "user",
           width: { ideal: 1280 },
           height: { ideal: 720 },
           frameRate: { ideal: 30, max: 30 },
         },
-      })
+      });
 
-      streamRef.current = stream
+      streamRef.current = stream;
 
       if (!videoRef.current) {
-        throw new Error('Video element is not ready.')
+        throw new Error("Video element is not ready.");
       }
 
-      videoRef.current.srcObject = stream
-      await videoRef.current.play()
+      videoRef.current.srcObject = stream;
+      await videoRef.current.play();
 
-      setMessage('Loading the on-device pose tracking model…')
+      setMessage("Loading the on-device pose tracking model…");
 
-      await createPoseTracker(MAX_LIMIT)
+      await createPoseTracker(MAX_LIMIT);
 
-      trackerReadyRef.current = true
+      trackerReadyRef.current = true;
 
-      setDemoMode(false)
-      setCameraOn(true)
-      setMessage('Looking for people…')
+      setDemoMode(false);
+      setCameraOn(true);
+      setMessage("Looking for people…");
     } catch (e) {
-      const reason = e instanceof Error
-        ? e.message
-        : 'Unable to start camera.'
+      const reason = e instanceof Error ? e.message : "Unable to start camera.";
 
-      setError(reason)
-      setMessage('Camera could not be started.')
+      setError(reason);
+      setMessage("Camera could not be started.");
 
-      streamRef.current?.getTracks().forEach(track => track.stop())
-      streamRef.current = null
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
     } finally {
-      setLoading(false)
+      setLoading(false);
     }
-  }
+  };
 
   const changeLimit = (next: number) => {
-    const value = Math.max(1, Math.min(MAX_LIMIT, next))
-    setMaxCats(value)
-  }
+    const value = Math.max(1, Math.min(MAX_LIMIT, next));
+    setMaxCats(value);
+  };
 
   const toggleFullscreen = async () => {
     if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen?.()
-      setFullscreen(true)
+      await document.documentElement.requestFullscreen?.();
+      setFullscreen(true);
     } else {
-      await document.exitFullscreen?.()
-      setFullscreen(false)
+      await document.exitFullscreen?.();
+      setFullscreen(false);
     }
-  }
+  };
 
-  useEffect(() => () => {
-    streamRef.current?.getTracks().forEach(track => track.stop())
-    closePoseTracker()
-  }, [])
+  useEffect(
+    () => () => {
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      closePoseTracker();
+    },
+    [],
+  );
 
   return (
     <main className="app-shell">
@@ -345,9 +374,11 @@ export default function App() {
           </div>
 
           <div className="top-actions">
-            <span className={`live-pill ${cameraOn ? 'is-live' : demoMode ? 'is-demo' : ''}`}>
+            <span
+              className={`live-pill ${cameraOn ? "is-live" : demoMode ? "is-demo" : ""}`}
+            >
               <span />
-              {cameraOn ? 'CAMERA LIVE' : demoMode ? 'DEMO MODE' : 'STANDBY'}
+              {cameraOn ? "CAMERA LIVE" : demoMode ? "DEMO MODE" : "STANDBY"}
             </span>
 
             <button
@@ -367,10 +398,10 @@ export default function App() {
         <div className="scene-hint">
           <div className="hint-dot" />
           {cameraOn
-            ? 'STEP INTO THE FRAME · YOUR CAT IS WAITING'
+            ? "STEP INTO THE FRAME · YOUR CAT IS WAITING"
             : demoMode
-              ? 'DEMO CATS ARE EXPLORING THE MEADOW'
-              : 'A WORLD WHERE EVERYONE IS A CAT'}
+              ? "DEMO CATS ARE EXPLORING THE MEADOW"
+              : "A WORLD WHERE EVERYONE IS A CAT"}
         </div>
 
         <div className="bottom-hud">
@@ -381,12 +412,12 @@ export default function App() {
 
             <div className="status-main">
               {cameraOn
-                ? (detected
-                  ? `${detected} ${detected === 1 ? 'CAT' : 'CATS'} FOUND`
-                  : 'SCANNING FOR PEOPLE')
+                ? detected
+                  ? `${detected} ${detected === 1 ? "CAT" : "CATS"} FOUND`
+                  : "SCANNING FOR PEOPLE"
                 : demoMode
                   ? `${detected} CATS EXPLORING`
-                  : 'READY TO PLAY'}
+                  : "READY TO PLAY"}
             </div>
 
             <div className="status-note">{message}</div>
@@ -396,9 +427,11 @@ export default function App() {
 
           <div className="control-panel">
             <div className="control-heading">
-              <span><Users size={15} /> CAT LIMIT</span>
+              <span>
+                <Users size={15} /> CAT LIMIT
+              </span>
               <span className="count-value">
-                {maxCats.toString().padStart(2, '0')}
+                {maxCats.toString().padStart(2, "0")}
               </span>
             </div>
 
@@ -413,10 +446,7 @@ export default function App() {
 
               <div className="limit-track">
                 {Array.from({ length: MAX_LIMIT }, (_, i) => (
-                  <span
-                    key={i}
-                    className={i < maxCats ? 'active' : ''}
-                  />
+                  <span key={i} className={i < maxCats ? "active" : ""} />
                 ))}
               </div>
 
@@ -447,25 +477,25 @@ export default function App() {
               <button
                 className="primary-button"
                 onClick={() => {
-                  setDemoMode(false)
-                  void startCamera()
+                  setDemoMode(false);
+                  void startCamera();
                 }}
                 disabled={loading}
               >
                 <Camera size={18} />
-                {loading ? 'STARTING…' : 'START CAMERA'}
+                {loading ? "STARTING…" : "START CAMERA"}
               </button>
             )}
 
             <button
               className="secondary-button"
               onClick={() => {
-                if (cameraOn) stopCamera()
-                setDemoMode(v => !v)
+                if (cameraOn) stopCamera();
+                setDemoMode((v) => !v);
               }}
             >
               <RotateCcw size={16} />
-              {demoMode ? 'EXIT DEMO' : 'TRY DEMO MODE'}
+              {demoMode ? "EXIT DEMO" : "TRY DEMO MODE"}
             </button>
           </div>
         </div>
@@ -475,5 +505,5 @@ export default function App() {
         </div>
       </div>
     </main>
-  )
+  );
 }
