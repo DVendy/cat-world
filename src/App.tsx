@@ -35,6 +35,7 @@ export default function App() {
   const streamRef = useRef<MediaStream | null>(null);
   const trackerReadyRef = useRef(false);
   const lastDetectRef = useRef(0);
+  const trackSlotsRef = useRef<Map<number, number>>(new Map());
 
   const [maxCats, setMaxCats] = useState(10);
   const [detected, setDetected] = useState(0);
@@ -181,30 +182,48 @@ export default function App() {
 
   const applyPeople = useCallback(
     (people: PersonPoint[]) => {
-      const active = people.slice(0, maxCats).sort((a, b) => a.x - b.x);
+      const active = people.slice(0, maxCats);
+      const activeIds = new Set(active.map((person) => person.id));
 
-      peopleRef.current = active;
-      setDetected(active.length);
+      // Release slots belonging to people who have disappeared.
+      for (const [id, slot] of trackSlotsRef.current) {
+        if (!activeIds.has(id)) {
+          trackSlotsRef.current.delete(id);
 
-      avatarsRef.current.forEach((avatar, i) => {
-        if (i >= active.length) {
-          avatar.group.visible = false;
-          return;
+          const avatar = avatarsRef.current[slot];
+          if (avatar) avatar.group.visible = false;
+        }
+      }
+
+      for (const person of active) {
+        let slot = trackSlotsRef.current.get(person.id);
+
+        // Assign a free cat to newly detected visitors.
+        if (slot === undefined) {
+          const usedSlots = new Set(trackSlotsRef.current.values());
+
+          slot = avatarsRef.current.findIndex(
+            (_, index) => !usedSlots.has(index),
+          );
+
+          if (slot === -1) continue;
+
+          trackSlotsRef.current.set(person.id, slot);
         }
 
-        const person = active[i];
+        const avatar = avatarsRef.current[slot];
+        if (!avatar) continue;
+
         avatar.group.visible = true;
 
-        // Camera x is mirrored to match a kiosk selfie experience.
         const x = THREE.MathUtils.clamp((person.x - 0.5) * 10.5, -5.1, 5.1);
 
-        // Map estimated relative depth to the world's Z-axis.
-        // Smaller person = farther away.
-        // Larger person = closer to the camera.
         const z = THREE.MathUtils.lerp(-8.5, 2.3, person.depth);
 
         avatar.setTarget(x, z);
-      });
+      }
+
+      setDetected(active.length);
     },
     [maxCats],
   );
@@ -248,6 +267,7 @@ export default function App() {
       const t = (now - demoStartRef.current) / 1000;
 
       const people = Array.from({ length: Math.min(maxCats, 3) }, (_, i) => ({
+        id: i + 1,
         x: 0.5 + Math.sin(t * 0.55 + i * 2.1) * (0.2 + i * 0.035),
         y: 0.48 + Math.cos(t * 0.7 + i) * 0.1,
         depth: [0.18, 0.55, 0.9][i],
@@ -267,6 +287,7 @@ export default function App() {
   const stopCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
+    trackSlotsRef.current.clear()
 
     if (videoRef.current) videoRef.current.srcObject = null;
 
